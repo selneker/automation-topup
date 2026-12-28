@@ -30,14 +30,16 @@ The controlling safety posture is:
 | [04-data-model-and-concurrency.md](04-data-model-and-concurrency.md) | Logical entities, proposed storage mapping, uniqueness constraints, transaction boundaries, lock ordering, outbox processing, sequencing and recovery. |
 | [05-integrations-and-external-blockers.md](05-integrations-and-external-blockers.md) | Shop2Topup, Meta Messenger, Mobile Money operators, Android SMS ingestion, Render, Neon and cron-job.org capability status and required evidence. |
 | [06-decisions-and-roadmap.md](06-decisions-and-roadmap.md) | Owner decisions, external verification blockers, proposed corrections F-01–F-14, recommended work phases and readiness conditions. |
-| [07-synthetic-test-matrix.md](07-synthetic-test-matrix.md) | Synthetic scenario catalogue across CONF, INTENT, TX, CMD, SUP, RET, CRASH, CANCEL, DELIVERY, OUTBOX, LOCK and CAND categories. Tests are not executed in this draft. |
+| [07-synthetic-test-matrix.md](07-synthetic-test-matrix.md) | Synthetic scenario catalogue across the original business categories plus MODE, BRIDGE, POLL, AUTH, INGEST, DEPLOY, RETRY and STORAGE. Tests are not executed in this draft. |
+| [08-demo-production-architecture.md](08-demo-production-architecture.md) | Shared application architecture, isolated DEMO/PRODUCTION adapters, Rust SMS Bridge contract, startup gates, event authentication/idempotency, worker handover and release criteria. |
 
 ## Current Readiness
 
 | Area | Status | Summary |
 |---|---|---|
-| Documentation draft | Corrected local draft | Eight local documents exist in `docs/`, with the F-01–F-14 consistency corrections recorded as `PROPOSED`. Source gaps are recorded below and in the relevant documents. |
+| Documentation draft | Corrected repository draft | Nine documents exist in `docs/`. F-01–F-14 and the reviewed DEMO/PRODUCTION + Rust SMS Bridge architecture are recorded as design proposals; unresolved owner decisions and external blockers remain explicit. |
 | Implementation readiness | **Not ready — implementation not authorized** | No implementation, migration, dependency installation, test execution, external access or deployment is authorized. |
+| DEMO/PRODUCTION architecture | Reviewed design proposal | One application codebase with isolated environments and adapter sets; documentation update does not authorize implementation or live operations. |
 | Critical corrections | `PROPOSED` | F-01 (Path A retention across all authorized attempts) and F-02 (canonical transaction identity as consumption authority) must be resolved before implementation. |
 | Other consistency findings | `PROPOSED` / open | F-03–F-14 record unresolved lifecycle, routing, cancellation, Meta, outbox, lock, data-model, projection and candidate issues. |
 | External verification | `EXTERNAL VERIFICATION BLOCKER` | Shop2Topup, Mobile Money reference semantics, Meta event/outbound behavior, Android ingestion, Render, Neon, cron-job.org and network stale-worker behavior are not verified. |
