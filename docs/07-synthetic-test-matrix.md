@@ -240,6 +240,135 @@ The project conversation preserves the required category names (`CONF`, `INTENT`
 | F-13 | CMD-05–CMD-07, CMD-11, CMD-12, CAND-06, CAND-07, TX-09 |
 | F-14 | DELIVERY-05, DELIVERY-06, DELIVERY-08, DELIVERY-10, DELIVERY-11, DELIVERY-12, DELIVERY-13, CRASH-08 |
 
+## MODE — DEMO / PRODUCTION Isolation and Startup
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| MODE-01 | Missing/invalid APP_MODE or database guard mismatch. | Startup refused before listener/worker activation. | PROPOSED |
+| MODE-02 | DEMO starts with either live financial flag true; production lacks required credentials. | Startup refused; no fallback. | PROPOSED |
+| MODE-03 | DEMO Page/provider binding is supplied to production composition. | Adapter initialization refused; no live request. | PROPOSED |
+| MODE-04 | Full DEMO flow with instrumented supplier client. | Shared domain flow executes; zero Shop2Topup requests and simulated labels remain visible. | PROPOSED |
+| MODE-05 | Synthetic event submitted to production ingress or live Bridge event submitted to DEMO. | Rejected with no cross-environment business record. | PROPOSED |
+| MODE-06 | Live payment ingestion or supplier dispatch disabled. | Relevant side effect rejected before HTTP; blocked work remains visible. | PROPOSED |
+| MODE-07 | Mode/live flags changed at runtime or invalid config used on restart. | No runtime switch; invalid restart fails closed. | PROPOSED |
+| MODE-08 | Equivalent domain use cases run with both adapter compositions. | Identical domain decisions; adapters produce mode-appropriate effects. | PROPOSED |
+| MODE-09 | Stale worker tries to claim/authorize after generation advance. | Claim/authorization rejected; no external request. | PROPOSED |
+| MODE-10 | Production starts with flags disabled without partial-operation approval. | Unapproved partial mode rejected. | PROPOSED |
+| MODE-11 | Production Page traffic enabled before release approval. | Deployment gate prevents traffic. | PROPOSED |
+| MODE-12 | Non-allowlisted actor interacts with DEMO test Page. | Inbound not processed; outbound refused. | PROPOSED |
+
+## BRIDGE — Normalized Event Contract and Durable Acknowledgement
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| BRIDGE-01 | Event accepted, ACK lost, same ID/payload retried with fresh nonce. | One raw event; replay returns original durable receipt. | PROPOSED |
+| BRIDGE-02 | Same device/event ID submitted with changed raw payload. | 409 event_id_conflict; original immutable. | PROPOSED |
+| BRIDGE-03 | Distinct event IDs with identical content. | Both preserved; fingerprint only flags possible duplicate content. | PROPOSED |
+| BRIDGE-04 | SIM metadata or provider timezone absent/ambiguous. | Nullable/unknown; no SIM or transaction-time inference. | PROPOSED |
+| BRIDGE-05 | Tampered body, wrong key, stale timestamp, nonce replay or revoked device. | Rejected before business ingestion; audit redacted. | PROPOSED |
+| BRIDGE-06 | Timeout after backend commit and before Bridge receives ACK. | Retry uses same identity/payload; one ingestion record. | PROPOSED |
+| BRIDGE-07 | Invalid JSON, unsupported schema, duplicate JSON keys or oversized body. | Permanent rejection; no truncation/partial event. | PROPOSED |
+| BRIDGE-08 | Missing/stale heartbeat, permission failure or backlog. | Health alert; no payment confirmation. | PROPOSED |
+| BRIDGE-09 | HMAC key rotation with pending outbox, then old key/device revocation. | Approved overlap works; revoked key rejected; pending events retained. | PROPOSED |
+
+## POLL — Android SMS Polling and Observation Ledger
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| POLL-01 | Repeated overlapping polls return the same current provider row. | One observation/event ID; no duplicate outbox entry. | PROPOSED |
+| POLL-02 | Two provider rows have identical content but distinct row IDs. | Two observations and IDs; content fingerprint is non-unique. | PROPOSED |
+| POLL-03 | Provider row ID is reused with a changed fingerprint. | Previous event immutable; new observation created. | PROPOSED |
+| POLL-04 | SMS deleted after durable observation, or before first poll. | Persisted event uploads; pre-observation deletion is unrecoverable. | PROPOSED |
+| POLL-05 | Crash before commit, after commit/before send, and after send/before ACK. | No pre-commit send; committed events resume with same ID/payload. | PROPOSED |
+| POLL-06 | Pagination overlap, page failure and deletion-induced offset shift. | Persisted rows not duplicated; unsafe coverage flagged; checkpoint never skips unpersisted rows. | PROPOSED |
+| POLL-07 | Provider row ID absent or duplicated in one response. | No content-only dedupe; operator-visible anomaly. | PROPOSED |
+| POLL-08 | Local store fills while SMS arrives. | storage_exhausted; no unsafe checkpoint advancement; recovery resumes from last safe checkpoint. | PROPOSED |
+
+## AUTH — Bridge HMAC and Replay Protection
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| AUTH-01 | Valid canonical HMAC over exact method/path/headers/body digest. | Authenticated; schema processing may continue. | PROPOSED |
+| AUTH-02 | One-byte body/path/header tampering, wrong key, stale timestamp or reused nonce. | Rejected; nonce reservation atomic and logs redacted. | PROPOSED |
+| AUTH-03 | Key rotation overlap, device/key revocation and TLS certificate failure. | Only active approved keys work; revocation/TLS failure fail closed. | PROPOSED |
+
+## INGEST — Raw Event Idempotency and Live-Ingestion Policy
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| INGEST-01 | First valid live event with ingestion enabled. | Raw event and durable receipt commit before success. | PROPOSED |
+| INGEST-02 | Accepted event ACK lost and exact payload retried. | 200 replayed; no duplicate. | PROPOSED |
+| INGEST-03 | New valid event while live ingestion disabled. | 503; security writes allowed, zero business-ingestion/financial-domain writes. | PROPOSED |
+| INGEST-04 | Permanent malformed event while ingestion disabled. | Permanent 4xx and quarantine; not temporary policy block. | PROPOSED |
+| INGEST-05 | Blocked event replayed after controlled reactivation. | Same ID/payload accepted; no automatic confirmation/order. | PROPOSED |
+| INGEST-06 | Previously accepted event loses ACK; ingestion disabled before retry. | 200 replayed; no second business record. | PROPOSED |
+| INGEST-07 | Same event ID with changed payload while disabled. | 409 event_id_conflict; original unchanged. | PROPOSED |
+| INGEST-08 | New valid event while disabled. | 503; only nonce/security metadata may be written. | PROPOSED |
+| INGEST-09 | Accepted event replayed after reactivation. | 200; no duplicate/automatic confirmation/order. | PROPOSED |
+| INGEST-10 | Bridge retries with fresh nonce/signature but same ID/body; then reuses nonce. | Fresh attempt follows idempotency; reused nonce returns 401. | PROPOSED |
+| INGEST-11 | Concurrent identical/changed payload requests race on insert. | Unique constraint + reread: replay for same digest, conflict for changed digest. | PROPOSED |
+| INGEST-12 | Existing event with identical raw body and valid schema. | 200 replayed; no second event. | PROPOSED |
+| INGEST-13 | Existing event with modified but schema-valid payload. | 409 event_id_conflict. | PROPOSED |
+| INGEST-14 | Existing event with modified malformed/schema-invalid payload but extractable event ID. | 409; no reinterpretation/overwrite. | PROPOSED |
+| INGEST-15 | Existing event replayed while ingestion disabled. | 200 replayed. | PROPOSED |
+| INGEST-16 | New invalid event while ingestion disabled. | Permanent 400/422, not 503. | PROPOSED |
+| INGEST-17 | Concurrent identical requests. | One 201, one 200; one event. | PROPOSED |
+| INGEST-18 | Concurrent changed-payload requests. | One 201, one 409; original immutable. | PROPOSED |
+| INGEST-19 | Existing identical replay with matching body device ID. | 200. | PROPOSED |
+| INGEST-20 | Existing event replay carries changed body device ID. | 409, not pre-lookup 400. | PROPOSED |
+| INGEST-21 | Existing event carries modified malformed/schema-invalid body with valid event ID. | 409. | PROPOSED |
+| INGEST-22 | New event has a body device ID different from authenticated header. | Permanent 400 device_id_mismatch. | PROPOSED |
+| INGEST-23 | Duplicate/ambiguous top-level event_id members. | 400 invalid_envelope; no idempotency lookup. | PROPOSED |
+| INGEST-24 | Duplicate object keys during full-schema validation. | Permanent 400 invalid_json_duplicate_key. | PROPOSED |
+
+## DEPLOY — Worker Generation and External Side-Effect Handover
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| DEPLOY-01 | Worker stopped before external authorization. | No request; work remains recoverable. | PROPOSED |
+| DEPLOY-02 | Supplier/Meta request in flight during deployment. | Barrier waits for safe outcome and proof old worker cannot initiate more requests. | PROPOSED |
+| DEPLOY-03 | Worker becomes stale before dispatch authorization. | Atomic authorization rejected; no HTTP. | PROPOSED |
+| DEPLOY-04 | Supplier outcome ambiguous during deployment. | No blind retry; ambiguity does not prove termination. | PROPOSED |
+| DEPLOY-05 | Old-worker termination cannot be proven. | Deployment remains blocked; new generation does not start. | PROPOSED |
+| DEPLOY-06 | Generation advance races with side-effect authorization. | Serialized; authorization either blocks handover or is rejected. | PROPOSED |
+| DEPLOY-07 | Worker pauses after authorization commit but before HTTP. | Handover blocked until termination/safe-drain proof. | PROPOSED |
+| DEPLOY-08 | Supplier request remains in flight during deployment. | New generation cannot initiate duplicate/conflicting action. | PROPOSED |
+| DEPLOY-09 | Stale worker attempts new side-effect authorization. | Rejected at generation boundary. | PROPOSED |
+| DEPLOY-10 | Ambiguous outcome has not been reconciled/marked. | Handover blocked; no blind retry. | PROPOSED |
+| DEPLOY-11 | Barrier unavailable or worker termination unproven. | Environment stays DRAINING/BLOCKED. | PROPOSED |
+| DEPLOY-12 | Worker pauses after durable authorization; handover begins. | Handover blocked until termination/safe-drain proof. | PROPOSED |
+| DEPLOY-13 | Attempt marked AMBIGUOUS while worker is still alive. | Business state recorded; barrier remains blocked. | PROPOSED |
+| DEPLOY-14 | Worker termination proven after ambiguous supplier request. | Handover may proceed without blind retry; attempt remains ambiguous. | PROPOSED |
+| DEPLOY-15 | Worker termination unproven after all attempts marked ambiguous. | New generation never starts. | PROPOSED |
+| DEPLOY-16 | New generation attempts to resubmit ambiguous supplier operation. | Rejected until reconciliation authorizes a new operation. | PROPOSED |
+
+## RETRY — Bridge Outbox, Quarantine and Storage Capacity
+
+| ID | Synthetic scenario | Expected outcome | Basis |
+|---|---|---|---|
+| RETRY-01 | Policy-disabled event remains pending across attempts and restart. | Same ID/payload retained; max delay cap only; no finite retry cutoff. | PROPOSED |
+| RETRY-02 | Repeated 429/5xx/timeout over many attempts. | Backoff capped; event remains durable/pending. | PROPOSED |
+| RETRY-03 | Local storage becomes exhausted. | Visible blocked state/alert; no pending/quarantined deletion or mutation. | PROPOSED |
+| RETRY-04 | Bridge restarts with pending, blocked and quarantined events. | States and exact payload identities survive. | PROPOSED |
+| RETRY-05 | Acknowledged-event retention cleanup runs. | Pending/quarantined events are never evicted; owner-approved policy only. | PROPOSED |
+| RETRY-06 | Full local store and unpersisted SMS observation. | No checkpoint advancement past unpersisted row; storage_exhausted. | PROPOSED |
+| RETRY-07 | Capacity restored after storage exhaustion. | Overlapping scan resumes from last safe checkpoint; existing IDs/payloads unchanged. | PROPOSED |
+| RETRY-08 | Provider deletes/overwrites message during storage outage before persistence. | Loss limitation visible; no lossless recovery claim or fabricated event. | PROPOSED |
+
+## Additional Coverage Mapping
+
+| Area | Primary scenarios |
+|---|---|
+| DEMO/PRODUCTION isolation and startup | MODE-01–MODE-12 |
+| Bridge contract, identity and durable ACK | BRIDGE-01–BRIDGE-09 |
+| Android polling observation ledger | POLL-01–POLL-08 |
+| HMAC authentication and replay protection | AUTH-01–AUTH-03 |
+| Ingestion idempotency and live policy | INGEST-01–INGEST-24 |
+| Worker generation/deployment handover | DEPLOY-01–DEPLOY-16 |
+| Bridge retry, quarantine and storage exhaustion | RETRY-01–RETRY-08 |
+
+All new scenarios are proposed; none are represented as executed or passing. Real test-Page, target-device, provider and production tests require separate authorization and must not be mixed with synthetic tests.
+
 ## Related Documents
 
 - Lifecycle rules and invariants: [03-domain-lifecycle-and-invariants.md](03-domain-lifecycle-and-invariants.md)

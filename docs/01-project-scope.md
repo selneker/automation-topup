@@ -72,7 +72,7 @@ The technical baseline carried forward is:
 - **Initial deployment targets:** Render (Free tier initially proposed), Neon PostgreSQL (Free tier initially proposed) and cron-job.org. `[EXTERNAL VERIFICATION BLOCKER]` — recorded as initial targets only; their operational behavior is not verified.
 - **Customer messaging:** Meta Messenger Page webhook and outbound messaging. `[EXTERNAL VERIFICATION BLOCKER]`
 - **Supplier integration:** Shop2Topup. `[EXTERNAL VERIFICATION BLOCKER]`
-- **SMS ingestion:** Android-based forwarding into the backend. Device/mechanism not selected, and delivery/identity guarantees are unverified. `[OWNER DECISION REQUIRED]` / `[EXTERNAL VERIFICATION BLOCKER]`
+- **SMS ingestion:** an independent Rust SMS Bridge running on Android through Termux + Termux:API is the selected MVP candidate. It uses polling, a durable local observation ledger/outbox and authenticated HTTPS delivery; device-level reliability and identity limits remain `[EXTERNAL VERIFICATION BLOCKER]`.
 - **No exactly-once claims:** webhook processing, outbound messaging and external supplier creation are not claimed to be exactly-once. `[CONFIRMED]`
 
 The architecture and flows are described in [02-architecture-and-flows.md](02-architecture-and-flows.md). The logical data and concurrency proposal is in [04-data-model-and-concurrency.md](04-data-model-and-concurrency.md).
@@ -89,12 +89,37 @@ The architecture and flows are described in [02-architecture-and-flows.md](02-ar
 | Background work pattern | Transactional outbox with idempotent at-least-once handlers | `PROPOSED` | No Redis/Celery in current proposal. Must not claim exactly-once execution. |
 | Durable job store | PostgreSQL-backed `outbox_jobs` | `PROPOSED` | Final physical mapping is part of F-11. |
 | Supplier | Shop2Topup | `EXTERNAL VERIFICATION BLOCKER` | Idempotency, retention, lookup, rejection and delivery behavior unverified. |
-| Android SMS ingestion | Android-based forwarding | `OWNER DECISION REQUIRED` / `EXTERNAL VERIFICATION BLOCKER` | Device and forwarding method not chosen; KDE Connect/MacroDroid/other guarantees unverified. |
+| Android SMS ingestion | Independent Rust SMS Bridge on Termux + Termux:API | `PROPOSED` / `EXTERNAL VERIFICATION BLOCKER` | Selected MVP candidate; polling-only collection, READ_SMS + READ_CONTACTS, Android lifecycle, provider-ID reuse and data-loss limits require target-device validation. |
 | Hosting target | Render, initially considered on the Free tier | `EXTERNAL VERIFICATION BLOCKER` | Sleep, restart, timeout, worker and free-tier limits unverified. |
 | Managed database target | Neon PostgreSQL, initially considered on the Free tier | `EXTERNAL VERIFICATION BLOCKER` | Operational, recovery, connection and free-tier behavior unverified. |
 | Scheduler target | cron-job.org | `EXTERNAL VERIFICATION BLOCKER` | Retry, timeout, duplicate, reliability and alerting behavior unverified. |
 | Automatic payment confirmation | Not authorized | `CONFIRMED` (prohibition) / future regime `OWNER DECISION REQUIRED` | Current policy is `HUMAN_ONLY`. |
 | Automatic Mobile Money refunds | Not authorized | `CONFIRMED` (prohibition) | No automatic refund behavior may be introduced. |
+
+## DEMO / PRODUCTION Environment Model
+
+**Status:** architecture direction reviewed for documentation; technical mechanisms remain PROPOSED. This approval does not authorize implementation or live operations.
+
+The product is one production-capable application from the beginning, not a disposable demo implementation:
+
+- One shared Python/FastAPI codebase and shared domain use cases.
+- One immutable environment selection per process: APP_MODE=demo or APP_MODE=production.
+- Separate databases, credentials, provider bindings, outbox workers, secrets, backups and operational access for DEMO and PRODUCTION.
+- Environment-specific adapters prevent DEMO from issuing live supplier orders or treating synthetic events as real payment evidence.
+- DEMO exercises real domain services and state transitions using synthetic catalogue, supplier and payment adapters. Messenger transport may use a dedicated Meta test Page restricted to authorized testers; automated tests use fake adapters and make no external calls.
+- PRODUCTION uses the client's Page, Shop2Topup and the authenticated independent Rust SMS Bridge only after external verification and an explicit release gate.
+
+Minimum runtime controls:
+
+| Setting | Rule |
+|---|---|
+| APP_MODE | Required; exactly demo or production; no default; read once at startup. |
+| LIVE_PAYMENT_INGESTION_ENABLED | Boolean, default false; true is invalid in DEMO. |
+| LIVE_SUPPLIER_ORDERS_ENABLED | Boolean, default false; true is invalid in DEMO. |
+| Database guard | Immutable environment identity and non-secret provider bindings must match the selected mode. |
+| Production credentials | Separate production Page, supplier and Bridge credentials; missing or mismatched required configuration fails closed. |
+
+Changing modes requires a separate deployment with the correct database and credentials, a controlled worker drain, and a restart. There is no runtime mode switch, automatic fallback to DEMO, or promotion of DEMO data into PRODUCTION. Production traffic and live financial side effects remain blocked until the Bridge, external integrations, owner decisions and release approval satisfy the readiness gates in 08-demo-production-architecture.md.
 
 ## Explicit Exclusions
 

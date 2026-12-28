@@ -137,29 +137,55 @@ The historical read-only inspection of a KDE Connect SMS corpus recorded **1,666
 
 ## Android SMS Ingestion
 
-**Role:** capture Mobile Money SMS on an Android device and forward events to the backend. `[OWNER DECISION REQUIRED]` for device/mechanism; `[EXTERNAL VERIFICATION BLOCKER]` for guarantees.
+**Selected MVP candidate:** independent Rust SMS Bridge running in Termux with Termux:API. Selection is PROPOSED; target-device reliability and production readiness are not verified. The Bridge is a separate reusable project; Messenger Top-up consumes its normalized API contract and does not depend on Termux/Android internals.
 
 ### Current Project Constraints
 
-- Raw SMS deliveries must be preserved; content digest is suspicion only; no exactly-once claim. `[CONFIRMED]`/`[PROPOSED]`
-- SMS evidence is never automatic payment proof. `[CONFIRMED]`
-- No specific device, KDE Connect, MacroDroid or other mechanism is selected or verified by this draft.
+- A dedicated Android phone may remain powered and connected, but continuous power/network does not guarantee Android process survival, polling, provider retention, immediate detection or zero data loss.
+- Termux + Termux:API performs periodic SMS Inbox polling, not a native lossless SMS event stream.
+- The Termux SMS Inbox implementation requires READ_SMS and READ_CONTACTS; this broader permission surface is a privacy/security concern.
+- SMS rows expose a local provider row ID where available, but it is not a globally permanent identity and may be reused. The API does not reliably bind a row to SIM slot/subscription metadata.
+- The Bridge must preserve every observed row as a durable local observation/outbox record before network transmission. It must not deduplicate distinct messages by content.
+- SMS evidence never automatically confirms payment. Backend confirmation remains HUMAN_ONLY.
+
+### Proposed Bridge Architecture
+
+1. Rust poller invokes fixed Termux:API SMS Inbox queries with bounded timeouts and overlap/pagination.
+2. A durable local observation ledger records provider-row mapping, row fingerprint (comparison only), random event ID, exact normalized payload bytes/digest and outbox state in one local transaction.
+3. Repeated scans of the same current provider row reuse the same local event and event ID. A changed fingerprint for a reused row ID creates a new observation. Missing provider IDs are quarantined as unidentifiable; no content-only fallback identity is allowed.
+4. A single-instance lock prevents multiple pollers writing the same ledger concurrently.
+5. HTTPS sender uses strict certificate/hostname validation, per-device HMAC authentication, fresh nonce/timestamp/signature per HTTP attempt and durable ACK handling. Retries preserve event ID and exact payload bytes.
+6. Termux:Boot may schedule startup after boot configuration; battery settings, foreground operation, reboot and OEM process behavior require real-device tests. A permanently powered phone reduces some Doze exposure but does not prove continuous collection.
+7. Heartbeat reports device/agent version, last successful poll/ACK, pending/blocked/quarantined counts, oldest pending age and error/permission/storage categories, without SMS bodies.
+
+### Contract and Backend Semantics
+
+- Versioned endpoint: POST /integration/sms/v1/events; heartbeat: POST /integration/sms/v1/heartbeat.
+- Event identity: (environment, authenticated_device_id, event_id); raw-body SHA-256 digest detects payload conflict. Provider row ID is optional and non-unique.
+- Backend authenticates raw body before JSON parsing, reserves a fresh nonce, performs minimal envelope parsing, checks event idempotency before full schema validation, then applies live-ingestion policy for new valid events.
+- Identical accepted replay returns 200 replayed; same identity with different body digest returns 409 event_id_conflict; a new valid event while live ingestion is disabled returns 503 live_ingestion_disabled without a business-ingestion or financial-domain write.
+- HMAC signs HTTP method/path, authenticated device/key IDs, timestamp, nonce and SHA-256 of exact body bytes. TLS validation is never disabled. Authenticated nonce/security audit writes are permitted while ingestion is disabled.
+- Server success is returned only after raw event and durable receipt commit. It proves durable transport acceptance, not SMS truth or payment.
 
 ### Unknown Capabilities and Required Verification
 
-1. **Device/Android choice and management.** Which device(s), OS version, permissions and forwarding mechanism will be used; SIM/multi-SIM behavior; battery optimization and reboot behavior. `OWNER DECISION REQUIRED`.
-2. **Stable SMS event identity.** Whether the forwarding mechanism exposes a stable source ID or unique event ID; whether it survives retries/restarts; local IDs are not assumed globally unique.
-3. **Queue and retry guarantees.** Offline queueing, retry policy, duplicate forwarding on retry, ordering, delivery confirmation to the backend, and maximum backlog.
-4. **Loss/delay behavior.** Behavior under network outage, device reboot, app crash/update, permission revocation, SMS database purge and clock skew; stale forwarding after arbitrary delay.
-5. **Authenticity and endpoint security.** How forwarded requests authenticate to the backend, replay protection, TLS, secret/token storage, device compromise risk. Credentials not accessed.
-6. **Raw message preservation.** Whether full raw SMS content and metadata are preserved without truncation/transformation, and how multi-part SMS is handled.
-7. **Mechanism-specific guarantees.** Any guarantees claimed for KDE Connect, MacroDroid or another app must be verified for the deployed versions/configuration; none are assumed verified.
+1. Target phone model, Android version, OEM, SIM count, Termux source/signature and package versions.
+2. Polling interval, SMS arrival latency, provider retention, pagination behavior and burst handling.
+3. Provider ID reuse, missing/duplicate row IDs, identical-content rows, deletions and database reset behavior.
+4. READ_SMS + READ_CONTACTS permission behavior and privacy/legal acceptability.
+5. Termux process survival, wake locks, Doze, OEM battery management, force-stop, phantom process restrictions, boot scheduling and permission revocation.
+6. Local SQLite durability, crash recovery, filesystem corruption, storage exhaustion, retention and backup/export policy.
+7. SIM/subscription metadata availability and timestamp/timezone provenance.
+8. HMAC key storage, provisioning, rotation, revocation and device-compromise threat model.
 
 ### Evidence Needed
 
-- Explicit owner selection of device/mechanism and operating constraints.
-- Documented and tested (synthetic, non-production where possible) behavior for SMS identity, queueing/retry/duplication, offline/reboot recovery, delay bounds and authentication, without modifying devices or external systems in this documentation task.
-- Security review of the forwarding endpoint and device setup; credentials kept outside the repository.
+- Read-only validation of exact target-device model/OS/OEM and approved Termux package source.
+- Authorized device lab tests for polling, restart, force-stop, Doze/charging, reboot, permission loss, pagination, deletion, provider-ID reuse, duplicate content, local-store full/corruption and network outage.
+- Contract tests for exact-body signature, nonce replay, concurrent idempotency, ACK-loss recovery and blocked-event replay.
+- Owner approval of phone privacy, retention, key storage and residual loss risk.
+
+**Readiness:** NOT READY for production. Polling-only collection, missing/reused provider identities, deletion before observation, local-store loss, Android process termination and broad permission requirements remain external/device blockers.
 
 ## Render
 
@@ -227,6 +253,14 @@ Unknowns and constraints:
 - A worker can be paused, restarted or resumed after arbitrary delay by hosting/network conditions; no finite lifetime bound or non-transmission proof is verified.
 - TLS/authentication, egress IP allowlisting and retry policies must be verified for each endpoint.
 - Therefore, after an external send is authorized, the system treats the attempt as possibly issued and does not use local cancellation/lease expiry as proof of non-transmission. `[CONFIRMED]` principle / `[PROPOSED]` state handling.
+
+## DEMO / PRODUCTION Integration Boundaries
+
+- Automated tests use fake adapters only and make zero external network calls.
+- Authorized DEMO smoke tests may use a dedicated Meta test Page/app restricted to an explicit tester allowlist on inbound and outbound paths. They use synthetic catalogue/payment/supplier behavior and never contact ordinary customers or issue supplier orders.
+- PRODUCTION uses the client's real Page, real Shop2Topup adapter and authenticated Bridge events only after external verification, environment isolation checks and explicit release authorization.
+- DEMO credentials, Page IDs, synthetic events and database access must not be accepted by PRODUCTION. PRODUCTION credentials and data must not be accessible from DEMO.
+- A DEMO run does not clear Meta, Shop2Topup, Mobile Money, hosting, database, scheduler, network or Android verification blockers.
 
 ## Verification Register
 
