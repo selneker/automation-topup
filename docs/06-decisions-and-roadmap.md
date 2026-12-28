@@ -37,6 +37,22 @@ No unfinished choice below may be silently defaulted during implementation.
 | OD-15 | Define supported Mobile Money operators, supported SMS formats and receiving-wallet enrollment/operational policy. | Parser/operator scope, wallet enrollment, reference semantic verification; 01, 02, 05 | `OWNER DECISION REQUIRED` + `EXTERNAL VERIFICATION BLOCKER` |
 | OD-16 | Define the internal operator review surface, roles and actor/audit policy (the retained source does not fix whether this is CLI or a minimal internal view). | Human review flow, audit; 01, 02, 03 | `OWNER DECISION REQUIRED` / source gap |
 
+### Additional DEMO / PRODUCTION and Bridge Decisions
+
+The following decisions were raised by the reviewed environment/Bridge architecture. They remain unresolved and must not be silently defaulted.
+
+| ID | Decision required | Affected behavior | Current status |
+|---|---|---|---|
+| OD-17 | Select the dedicated DEMO Meta test Page/app, authorized tester allowlist, synthetic-event permissions, reset and retention policy. | DEMO smoke tests and data lifecycle; 02, 05, 08 | OWNER DECISION REQUIRED |
+| OD-18 | Approve Bridge device enrollment/revocation, HMAC key storage, provisioning, rotation, heartbeat alert thresholds and recovery roles. | Bridge security and operations; 04, 05, 08 | OWNER DECISION REQUIRED |
+| OD-19 | Define who may enable live payment ingestion and supplier orders, whether partial production is permitted, and treatment of queued work on reactivation. | Production financial side-effect gates; 02, 06, 08 | OWNER DECISION REQUIRED |
+| OD-20 | Define synthetic catalogue/supplier scenarios and how simulated authoritative delivery evidence is produced in DEMO. | DEMO functional equivalence; 02, 07, 08 | OWNER DECISION REQUIRED |
+| OD-21 | Decide whether production Page/catalogue/conversation traffic may operate with either financial flag disabled after release, and enumerate allowed side effects. No pre-release customer traffic is assumed. | Partial production operation; 02, 08 | OWNER DECISION REQUIRED |
+| OD-22 | Set Bridge local storage quota, pending/acknowledged/quarantined retention, deletion/export policy, storage-exhaustion behavior and authority for manual replay. Pending/quarantined work must never be auto-evicted. | Bridge privacy, reliability and incident operations; 04, 05, 08 | OWNER DECISION REQUIRED |
+| OD-23 | Identify release/handover approvers, required evidence and how authorization to complete a deployment barrier is recorded; define who may accept marked ambiguous external outcomes. | Worker deployment and release; 04, 06, 08 | OWNER DECISION REQUIRED |
+| OD-24 | Decide whether Termux limitations (polling, provider-ID absence/reuse, deletion before observation, local-store loss and possible missed bursts) are acceptable for production or require a different mechanism. | Production SMS reliability; 05, 08 | OWNER DECISION REQUIRED |
+| OD-25 | Define acceptable evidence that old workers can no longer initiate external side effects on the chosen hosting platform; lease expiry alone is insufficient. | Safe worker handover; 04, 05, 08 | OWNER DECISION REQUIRED |
+
 ## External Verification Blockers
 
 These are not owner policy choices alone; they require authoritative evidence from the external system/device/infrastructure. Full evidence requirements are in [05-integrations-and-external-blockers.md](05-integrations-and-external-blockers.md).
@@ -90,17 +106,21 @@ The following gaps remain genuinely unavailable or unresolved after incorporatin
 
 ## Recommended Work Phases
 
-These phases are recommendations only. They do not authorize implementation, migrations, external calls, device changes or spending. Phases may be adjusted by the owner; no deadlines are implied.
+These phases are the dependency-aware delivery sequence for the agreed product direction. They are recommendations and do not authorize implementation, external calls, spending, device changes or production deployment. No deadline or production date is guaranteed.
 
 | Phase | Objective | Exit criteria | Authorization |
 |---|---|---|---|
-| 0. Source recovery and register | Recover the complete original data-model list/DDL if it exists and the complete earlier synthetic-test catalogue; resolve remaining source gaps. The review sections 9.1–9.10 and F-01–F-14 are already incorporated; no reattachment is needed for them. | Missing sources identified and either supplied or explicitly declared unavailable; register updated. | Documentation only; no code/external access. |
-| 1. Owner decisions and correction approval | Resolve OD-01–OD-16 and approve/revise F-01–F-14 and the baseline architecture. | Decisions recorded with statuses changed from `OWNER DECISION REQUIRED`/`PROPOSED` where approved; contradictions resolved or explicitly accepted. | Owner decision; no implementation unless separately authorized. |
-| 2. External verification | Obtain authoritative evidence for Shop2Topup, Meta, Mobile Money operators, Android mechanism, Render, Neon, cron-job.org and network assumptions; update evidence register. | Each relied-on capability classified with evidence; remaining blockers explicitly excluded from scope or handled conservatively. No real-money/credential use without explicit authorization. | Verification-only authorization as needed. |
-| 3. Specification and schema approval | Finalize state machines/triggers (F-03–F-07, F-10, F-13, F-14), data placement/constraints (F-08, F-09, F-11, F-12), catalogue/pricing open details and privacy/retention and test matrix. | Approved specification, data model, placement map, lock/outbox/event rules and synthetic test matrix; readiness checklist satisfied. | Documentation/design approval; no code/migrations. |
-| 4. Local synthetic core implementation | Build and test pure domain rules, storage constraints and synthetic workflows with no live external side effects or real money. | Only after explicit written implementation authorization; synthetic tests pass; no unverified external capability is presented as live. | Separate written implementation authorization required. |
-| 5. Controlled integration validation | Validate adapters against verified sandbox/provider evidence under approved scope; no unapproved live supplier/real-money operation. | Integration evidence recorded; failure/duplicate/timeout scenarios validated under Path A/B rules. | Separate written authorization and credentials handled outside docs. |
-| 6. Production readiness and launch | Prepare deployment, monitoring, recovery, privacy/retention operations and operational manual review. | Production readiness review, owner launch approval and operational budget/target approval; deployment approval. | Separate explicit launch/deploy approval; no automatic deployment. |
+| 0. Documentation baseline | Update the eight existing documents and add the DEMO/PRODUCTION architecture document; preserve unresolved decisions and blockers. | Documentation diff reviewed; no code/config/device/provider changes; owner approves the resulting specification. | Documentation update approval only. |
+| 1. Owner decisions and external verification | Resolve decisions that block affected features; verify Meta, Shop2Topup, Mobile Money, hosting/database/scheduler and Android assumptions using authorized evidence. | Required decisions recorded; every relied-on capability has evidence or is excluded/replaced with synthetic behavior. | Separate verification authorization as required. |
+| 2. Messenger production-capable foundations | Implement shared Python/FastAPI domain/application architecture, PostgreSQL model, immutable mode composition, environment guards, startup validation and safe outbox boundaries. | Automated tests prove mode isolation, fail-closed startup, domain invariants and no live side effects in DEMO. | Separate explicit implementation authorization. |
+| 3. Complete Messenger Top-up DEMO | Implement the real business flow using DEMO adapters: dedicated test Page, synthetic catalogue, pricing, purchase intent, synthetic payment events, human review and simulated supplier/delivery outcomes. | End-to-end DEMO flow uses shared domain services; test Page is tester-allowlisted; zero supplier calls and zero live payment confirmation. | Separate implementation and authorized test-Page approval. |
+| 4. Independent Rust SMS Bridge | Build reusable Rust/Termux project with local observation ledger, durable outbox, authenticated HTTPS, heartbeat, retries and operator-visible health. | Unit/local contract tests pass; target-device reliability matrix is executed; residual limitations documented. | Separate Bridge implementation/device authorization. |
+| 5. Bridge integration | Connect Messenger's normalized ingestion adapter to the independent Bridge contract; no Termux/Android dependencies in Messenger domain. | Authentication, nonce replay, raw-body idempotency, durable ACK, restart, blocked-event and human-review tests pass. | Separate integration authorization. |
+| 6. End-to-end failure/recovery validation | Exercise integrated DEMO, Android polling/storage failures, ACK loss, provider ID reuse, network outages, ambiguous supplier outcomes, worker draining and recovery. | Mandatory synthetic and target-device criteria pass or blockers explicitly prevent production. | Separate test/device/external authorization. |
+| 7. Production readiness/security review | Verify production credentials, separate resources, backups/restore, retention/privacy, operator procedures, worker termination/drain proof, Bridge health and provider contracts. | Readiness checklist passes; OD-17–OD-25 and critical earlier ODs resolved; no unaccepted critical blockers. | Separate production-readiness approval. |
+| 8. Official production release | Deploy same code with APP_MODE=production, isolated production resources and deliberately enabled live flags under approved release plan. | Explicit owner release sign-off; Bridge complete/integrated/reliability-tested; all production gates satisfied. | Explicit release/deployment authorization. |
+
+The first deployable milestone is a genuine DEMO of the production-capable application, not a throwaway mock. Rust SMS Bridge is developed as a separate reusable project after the Messenger DEMO milestone and is mandatory before official PRODUCTION release.
 
 ## Implementation Readiness Conditions
 
@@ -117,6 +137,22 @@ Before any implementation authorization, all of the following must be true for t
 - [ ] **Synthetic test matrix** is approved and the test environment contains no real money or live external side effects.
 - [ ] **HUMAN_ONLY** remains enforced and no automatic confirmation/refund behavior is introduced.
 - [ ] **No implementation, migration, dependency installation, test execution, device access or external service access** occurs until the corresponding authorization is given.
+
+### Additional DEMO / PRODUCTION Release Conditions
+
+- [ ] One shared codebase is composed into exactly one immutable mode at startup; missing/invalid APP_MODE fails closed.
+- [ ] DEMO/PRODUCTION databases, credentials, Page bindings, workers, secrets and backups are separate; environment-guard mismatch prevents startup.
+- [ ] DEMO automated tests use fakes and zero external calls; authorized test-Page smoke tests enforce tester allowlists inbound and outbound.
+- [ ] DEMO synthetic catalogue/payment/supplier adapters exercise shared domain services and cannot issue live supplier requests or confirm real payments.
+- [ ] PRODUCTION never selects fake adapters or falls back to DEMO; production credentials and Bridge enrollment are verified.
+- [ ] Independent Rust SMS Bridge is complete, integrated, authenticated, restart/retry tested and validated on target device; residual loss risks are explicitly accepted.
+- [ ] HUMAN_ONLY payment confirmation remains enforced; SMS authentication does not establish SMS/payment truth.
+- [ ] Side-effect workers use atomic generation-fenced authorization; deployment cannot hand over while an old worker may initiate an external request.
+- [ ] Bridge storage/retry policy and OD-22 are resolved; pending/quarantined events are never automatically evicted.
+- [ ] OD-17–OD-25 and applicable earlier owner decisions are resolved; required external blockers have evidence or are excluded.
+- [ ] Production release approval is recorded separately from implementation and documentation approval.
+
+
 
 ## Related Documents
 
