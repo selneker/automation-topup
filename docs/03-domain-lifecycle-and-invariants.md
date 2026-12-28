@@ -360,6 +360,25 @@ Audit records must not contain credentials, tokens or unnecessary personal data.
 | INV-27 | Purchase-intent confirmation validates offered terms; stale/expired terms cannot create an order and require re-quotation/new challenge where applicable, without an invented expiry duration. | `PROPOSED` (F-07) / expiry/requotation details `OWNER DECISION REQUIRED` |
 | INV-28 | Append-only order-lifecycle events project to exact customer statuses; `Delivered` requires an authorized verification command referencing recorded authoritative delivery evidence; `Refused` trigger and delivery evidence standard remain owner decisions; late contradictory delivery evidence is appended for review with no automatic refund. | `PROPOSED` (F-05) / `OWNER DECISION REQUIRED` parameters |
 
+## DEMO / PRODUCTION, Bridge Provenance and Handover Invariants
+
+The following are proposed cross-cutting invariants for the reviewed two-mode architecture:
+
+- APP_MODE is selected once at startup; domain records, outbox jobs, adapters and workers remain confined to that environment.
+- DEMO synthetic payment evidence is marked demo_synthetic by the composed source adapter. A caller-supplied marker is not trusted. Production accepts only authenticated enrolled Bridge devices and never composes the synthetic source.
+- DEMO and PRODUCTION use separate databases, credentials, provider bindings and worker sets. No DEMO event/credential/record can confirm a production payment or initiate a production supplier submission.
+- Bridge event_id identifies one locally persisted observation. Retries preserve the exact event ID and payload bytes. Backend uniqueness is scoped to environment + authenticated device ID + Bridge event ID; raw-body digest detects event-ID payload conflicts.
+- Provider row IDs are optional and may be reused; they are hints for local polling reconciliation, not permanent global SMS identities. Content fingerprints are non-unique suspicion signals only.
+- HMAC authentication proves possession of an enrolled Bridge key, not the authenticity of the originating SMS or payment.
+- Raw SMS evidence remains immutable and does not auto-confirm payment. HUMAN_ONLY remains mandatory in both modes.
+- Disabled live ingestion blocks new production business-ingestion records but permits security nonce/audit metadata. Previously accepted identical event replays return their original durable receipt.
+- Temporary policy/network failures do not discard Bridge events; local outbox retries reuse the same identity and payload. Permanent invalid payloads remain quarantined.
+- AMBIGUOUS supplier/Meta outcomes prevent blind retry but do not prove that an old worker has terminated.
+- A new worker generation cannot begin external side effects until old workers are proven unable to initiate new requests; unproven termination keeps the environment blocked.
+- Supplier acceptance is not customer delivery; existing delivery evidence and customer-status invariants remain unchanged.
+
+These invariants supplement, and do not weaken, F-01–F-14, canonical transaction identity rules, candidate lifecycle rules, append-only evidence and audited order-status projections.
+
 ## Related Documents
 
 - Flows: [02-architecture-and-flows.md](02-architecture-and-flows.md)
