@@ -326,6 +326,53 @@ No verified finite lifetime bound exists for Render Free, cron-job.org, HTTP cli
 - For F-01 Path A retention, `t_last_possible_receipt` covers the union of previously authorized unresolved same-key attempts and the proposed attempt and remains unbounded unless authoritative evidence establishes a finite bound. No worker, network, proxy or hosting lifetime bound is assumed. Path A is unavailable under that condition, and a new same-key retry is prohibited while any previously authorized unresolved attempt has an unbounded possible receipt (RET-RETRY-GATE-1). `[PROPOSED]`
 - Even a resolved earlier attempt does not permit a new same-key retry unless all Path A requirements hold for the union and retention covers the proposed attempt (`t_ret_expiry > t_last_possible_receipt + P_max`) (RET-RETRY-GATE-2). `[PROPOSED]`
 
+## Environment Isolation, Bridge Persistence and Deployment Fencing
+
+**Status:** proposed logical additions only. They do not establish a final physical table count or override the F-11 placement map.
+
+### Environment isolation
+
+- DEMO and PRODUCTION use separate databases, roles, credentials, secrets, backup/restore procedures and worker sets.
+- An immutable environment-guard record identifies the database environment and non-secret provider bindings. Startup refuses a mismatch with APP_MODE.
+- Environment provenance is stored on top-level domain/side-effect records and outbox jobs where useful for defense in depth. Child records may inherit provenance through immutable parent relationships; avoid redundant columns without a concrete integrity/query need.
+- No production data is copied into DEMO and no DEMO data is promoted into PRODUCTION.
+- Alembic migrations use the same history but execute independently against each environment with environment-specific credentials.
+
+### Bridge event and security records
+
+Proposed logical responsibilities (physical mapping remains subject to F-11):
+
+| Logical record | Required semantics |
+|---|---|
+| Bridge device enrollment | Environment-scoped device identity, status, key IDs and revocation history; secret material is not written to ordinary audit logs. |
+| Bridge nonce reservation | Unique (environment, device_id, key_id, nonce) reservation; atomically inserted after successful raw-body HMAC verification and timestamp validation. |
+| SMS ingestion event | Unique (environment, authenticated_device_id, event_id); exact raw payload digest, provenance, Bridge version, observation/receipt times and synthetic/live source kind. |
+| Bridge heartbeat/health | Append-only or time-series health evidence without SMS body; backlog, blocked/quarantined counts, last poll/ACK and permission/health categories. |
+| Security audit | Redacted authentication/replay/revocation outcomes; no SMS body, HMAC secret, authorization header or full signature. |
+
+For an existing Bridge event, exact raw-body digest equality returns the original receipt. A different digest for the same identity returns conflict; original evidence is immutable. Security nonce/audit writes may occur while live ingestion is disabled, but no SMS business-ingestion or financial-domain record may be created.
+
+### Local Bridge storage boundary
+
+The Android Rust Bridge maintains its own durable local observation ledger and outbox (proposed SQLite with crash-safe transactions). This local store is not the Messenger system-of-record database. It persists observation, event ID and exact outbound payload before transmission. A single-writer lock prevents two daemon instances racing the same ledger.
+
+Provider row IDs are preferred for matching the current polled row but are not permanent global identities. A changed fingerprint under a reused provider ID creates a new observation. Missing IDs are quarantined as unidentifiable; content-only deduplication is prohibited. Local-store loss, provider deletion before first observation and identical-content reuse with the same provider ID remain limitations.
+
+### Concurrency and external side effects
+
+- Live supplier/Meta side-effect authorization atomically verifies current runtime generation, environment state and owned job lease, and persists authorized/in-flight attempt in the same transaction.
+- No external request is issued before that transaction commits.
+- Deployment sets the environment to DRAINING under the same generation-control mechanism, blocks new job claims/authorizations and waits for old handlers/authorizations to drain.
+- Every authorized attempt must be terminal, reconciled or explicitly recorded ambiguous under existing rules; ambiguity alone does not prove old worker stopped.
+- The generation cannot advance or new workers start while an old process may still initiate an external request. Lease expiry is not proof of process termination.
+- If termination/safe-drain cannot be proven, remain BLOCKED and require operator reconciliation. Database fencing cannot cancel an HTTP request already sent.
+
+### Storage exhaustion and retry invariants
+
+The Bridge uses exponential backoff with jitter and a maximum delay cap, not a finite retry count, for temporary failures. Pending/blocked/quarantined payloads are never automatically deleted, truncated or mutated to make room. When local storage is full, the collector stops claiming success, raises storage_exhausted, and does not advance any checkpoint past an SMS not durably stored. After capacity restoration it resumes from the last safe checkpoint with overlapping scans. Android provider deletion/retention can still make unpersisted messages unrecoverable.
+
+OD-22 controls storage quota, retention and operator remediation; OD-23/OD-25 control handover approval and acceptable termination/safe-drain evidence.
+
 ## Related Documents
 
 - Lifecycle/state rules and findings: [03-domain-lifecycle-and-invariants.md](03-domain-lifecycle-and-invariants.md)
