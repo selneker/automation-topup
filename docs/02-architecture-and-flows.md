@@ -10,7 +10,7 @@ flowchart LR
     Meta -->|Inbound webhook| API["FastAPI application"]
     API --> Meta
 
-    Android["Android SMS forwarding"] -->|Inbound SMS event| API
+    Bridge["Rust SMS Bridge on Android / Termux"] -->|Authenticated normalized SMS event| API
     API --> DB[("PostgreSQL system of record")]
 
     API --> Review["Internal HUMAN_ONLY review workflow"]
@@ -39,7 +39,7 @@ flowchart LR
 | Outbox workers | Claim durable jobs and execute idempotent, at-least-once actions such as supplier dispatch, reconciliation and outbound message sending. | `PROPOSED` |
 | Shop2Topup | External supplier for top-up execution and possibly lookup/reconciliation. | `EXTERNAL VERIFICATION BLOCKER` |
 | Meta Messenger | Inbound webhook source and outbound customer messaging platform. | `EXTERNAL VERIFICATION BLOCKER` |
-| Android SMS forwarding | Captures Mobile Money transaction SMS and forwards events into the backend. | `OWNER DECISION REQUIRED` / `EXTERNAL VERIFICATION BLOCKER` |
+| Independent Rust SMS Bridge | Polls Android SMS through Termux:API, persists observations/outbox locally, and delivers normalized events over authenticated HTTPS. | `PROPOSED` / `EXTERNAL VERIFICATION BLOCKER` |
 | cron-job.org | External scheduler for periodic triggers. | `EXTERNAL VERIFICATION BLOCKER` |
 
 ### Architectural Constraints Carried Forward
@@ -50,6 +50,59 @@ flowchart LR
 - No exactly-once delivery is claimed for Meta webhooks, outbound messages or supplier creation. `[CONFIRMED]`
 - Local leases, locks or cancellation markers cannot revoke an external request that may already have been authorized/transmitted. `[CONFIRMED]`
 - `HUMAN_ONLY` payment confirmation; SMS evidence never auto-confirms a payment. `[CONFIRMED]`
+
+## DEMO / PRODUCTION Composition and Runtime Selection
+
+**Status:** reviewed architecture proposal. The same application code and domain services are used in both modes; only the selected environment composition and external adapters differ.
+
+### Runtime selection
+
+- APP_MODE is mandatory and accepts only demo or production; no implicit default; immutable for the process lifetime.
+- Each mode has a separate PostgreSQL database, role, credentials, Meta Page binding, supplier configuration, Bridge enrollment, backups and worker set.
+- A database environment guard and non-secret provider bindings are checked at startup. A mismatch fails closed.
+- Mode changes require a separate deployment/database, stop/drain of the previous worker generation, explicit release authorization and restart. No runtime/admin switch or adapter fallback.
+- LIVE_PAYMENT_INGESTION_ENABLED and LIVE_SUPPLIER_ORDERS_ENABLED default to false and must be false in DEMO. Each is checked at startup and at its live side-effect boundary in PRODUCTION.
+
+### Adapter composition
+
+| Concern | Shared logic | DEMO | PRODUCTION |
+|---|---|---|---|
+| Messenger | Deterministic routing, logical send intents and outbox | Dedicated Meta test Page + authorized tester allowlist; automated tests use fake adapter | Client's production Page and credentials after release gate |
+| Catalogue | PostgreSQL sync/cache, margin, overrides and stale-terms checks | Synthetic catalogue adapter through same sync/cache/pricing services; marked simulated | Real Shop2Topup catalogue adapter after verification |
+| Supplier orders | Same submission identity, outbox and F-01/F-09/F-10 boundaries | Deterministic simulated outcomes; zero supplier network calls | Real adapter only after confirmed payment and live supplier flag |
+| Payment evidence | Same raw-first ingestion, parser, candidate and evaluation pipeline | Internal synthetic normalized events, marked synthetic | Authenticated HTTPS Rust SMS Bridge |
+| Review/confirmation | Same HUMAN_ONLY rules | Human review of synthetic candidates in DEMO DB | Human review of real candidates in production DB |
+| Notifications | Same send intents and unresolved-outcome guards | Test Page allowlist only; fake adapter in automated tests | Production Page after release approval |
+| Jobs/outbox | Same PostgreSQL outbox semantics | DEMO DB and workers only | Production DB and workers only |
+
+DEMO Meta smoke tests are separate from automated fake-adapter tests. Both inbound and outbound interactions are restricted to the authorized tester allowlist. Non-allowlisted users are not processed or messaged. DEMO catalogue, payment and supplier behavior remains synthetic; the demo supplier adapter must make zero Shop2Topup HTTP calls.
+
+### Rust SMS Bridge boundary
+
+Messenger consumes a versioned normalized event contract and does not depend on Termux commands, Android provider APIs or Bridge implementation details. The Bridge is a separate project, with no Messenger, Mobile Money confirmation or Shop2Topup business rules.
+
+The event carries Bridge device ID, immutable event ID, schema version, exact sender/body content, Bridge observation time, optional raw provider timestamp/timezone and optional SIM metadata. The backend records its own receipt time and authenticated provenance. Android row IDs are optional provider hints, not globally permanent identities.
+
+The Bridge persists each observation and exact outbound payload locally before transmission. Retries reuse the same event ID and payload bytes; each HTTP attempt uses a fresh timestamp, nonce and HMAC signature. Successful ACK means durable event acceptance, not SMS/payment authenticity.
+
+### Payment-ingestion order and safety
+
+1. Verify strict TLS, request limits, headers, device/key status, timestamp, body digest and HMAC; atomically reserve the fresh nonce.
+2. Minimally parse a top-level JSON object and extract exactly one valid top-level event_id.
+3. Use authenticated device header as authoritative device identity.
+4. Look up (environment, authenticated_device_id, event_id).
+5. Same raw-body digest returns 200 replayed, including while ingestion is disabled. Different digest returns 409 event_id_conflict.
+6. For a new event only, reject duplicate JSON object keys, validate full schema and require any body device ID to match authenticated header.
+7. If live ingestion is disabled, return 503 live_ingestion_disabled with no business-ingestion or financial-domain write. Security nonce/audit writes remain permitted.
+8. If enabled, commit raw event and durable receipt before success. Parsing/candidate evaluation uses the shared pipeline; payment confirmation remains HUMAN_ONLY.
+
+No content fingerprint is a uniqueness key. Distinct provider rows with identical contents are preserved. Missing/reused provider IDs and deletion before polling remain data-loss risks.
+
+### External side-effect deployment barrier
+
+Workers obtain durable side-effect authorization atomically with checking current environment generation and valid job lease. Authorization is committed before an external request.
+
+Deployment enters DRAINING, prevents new claims/authorizations, drains old handlers and resolves or records ambiguous external outcomes under F-01/F-09/F-10. AMBIGUOUS is not proof of worker termination. The new generation cannot start while an old worker may still initiate an external side effect. If termination/safe-drain cannot be proven, deployment stays blocked. See 08-demo-production-architecture.md for details.
 
 ## Messenger Webhook Flow
 
